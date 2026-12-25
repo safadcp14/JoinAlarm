@@ -1,0 +1,87 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # publish/update the rolling "latest-build" release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Prepare APK for release
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/JoinAlarm-debug.apk
+          sha256sum dist/JoinAlarm-debug.apk > dist/JoinAlarm-debug.apk.sha256
+          cat dist/JoinAlarm-debug.apk.sha256
+          ls -lh dist
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: JoinAlarm-debug-apk
+          path: |
+            dist/JoinAlarm-debug.apk
+            dist/JoinAlarm-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Move rolling latest-build tag
+        if: github.event_name != 'pull_request'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest-build "$GITHUB_SHA"
+          git push -f origin refs/tags/latest-build
+
+      - name: Publish rolling prerelease
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: latest-build
+          name: Latest Build (debug)
+          prerelease: true
+          target_commitish: ${{ github.sha }}
+          body: |
+            Automatic debug build of Join Alarm.
+
+            - Commit: `${{ github.sha }}`
+            - Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            Download `JoinAlarm-debug.apk` below and sideload it on Android 8.0+ (allow "Install unknown apps").
+          files: |
+            dist/JoinAlarm-debug.apk
+            dist/JoinAlarm-debug.apk.sha256
+          fail_on_unmatched_files: true

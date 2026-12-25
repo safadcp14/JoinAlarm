@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+build/
+app/build/
+.kotlin/
+
+# Local config / IDE
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Outputs
+dist/
+*.apk
+*.aab
+
+# OS
+.DS_Store
+Thumbs.db
