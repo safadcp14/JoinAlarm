@@ -10,6 +10,8 @@ object TdManager {
     interface Listener {
         fun onStatus(text: String)
         fun onCount(count: Int)
+        fun onChats(chats: List<Pair<Long, String>>) {}
+        fun onAuthState(stateName: String, ready: Boolean) {}
     }
 
     @Volatile var listener: Listener? = null
@@ -126,6 +128,7 @@ object TdManager {
             }
             else -> status("Auth state: $authStateName")
         }
+        listener?.onAuthState(authStateName, ready)
     }
 
     fun submitPhone(ctx: Context, phone: String) {
@@ -195,6 +198,7 @@ object TdManager {
             when (result) {
                 is TdApi.Chat -> {
                     Prefs.setChatId(ctx, result.id)
+                    Prefs.setChatTitle(ctx, result.title)
                     Prefs.setAlarmed(ctx, false)
                     status("Channel: ${result.title}\nid=${result.id}\nChecking...")
                     result.pendingJoinRequests?.let { onCount(it.totalCount) }
@@ -221,20 +225,19 @@ object TdManager {
                             status("No chats loaded")
                             return@send
                         }
-                        val lines = mutableListOf<String>()
+                        val pairs = mutableListOf<Pair<Long, String>>()
                         var remaining = ids.size
                         for (id in ids) {
                             send(TdApi.GetChat(id)) { r ->
-                                synchronized(lines) {
+                                synchronized(pairs) {
                                     if (r is TdApi.Chat) {
-                                        lines.add("${r.title}  id=${r.id}")
+                                        pairs.add(r.id to r.title)
                                     }
                                     remaining--
                                     if (remaining == 0) {
-                                        status(
-                                            "Chats, copy your channel id:\n" +
-                                                lines.sorted().joinToString("\n")
-                                        )
+                                        val sorted = pairs.sortedBy { it.second }
+                                        listener?.onChats(sorted)
+                                        status("Loaded ${sorted.size} chats — choose your channel from the list")
                                     }
                                 }
                             }
@@ -272,6 +275,7 @@ object TdManager {
     private fun onCount(count: Int) {
         val ctx = appContext ?: return
         Prefs.setLastCount(ctx, count)
+        Prefs.setLastCheckedAt(ctx, System.currentTimeMillis())
         listener?.onCount(count)
         val target = Prefs.target(ctx)
         if (count >= target && !Prefs.alarmed(ctx)) {

@@ -37,7 +37,10 @@ object Prefs {
             .putInt("interval", interval.coerceAtLeast(30))
         if (oldTarget != target || oldChannel != channel.trim()) {
             e.putBoolean("alarmed", false)
-            if (oldChannel != channel.trim()) e.putLong("chat_id", 0L)
+            if (oldChannel != channel.trim()) {
+                e.putLong("chat_id", 0L)
+                e.putString("chat_title", "")
+            }
         }
         e.apply()
     }
@@ -52,5 +55,17 @@ object Prefs {
 
     fun setLastCount(ctx: Context, value: Int) {
         prefs(ctx).edit().putInt("last_count", value).apply()
+    }
+
+    fun chatTitle(ctx: Context): String = prefs(ctx).getString("chat_title", "") ?: ""
+
+    fun setChatTitle(ctx: Context, title: String) {
+        prefs(ctx).edit().putString("chat_title", title.trim()).apply()
+    }
+
+    fun lastCheckedAt(ctx: Context): Long = prefs(ctx).getLong("last_checked_at", 0L)
+
+    fun setLastCheckedAt(ctx: Context, value: Long) {
+        prefs(ctx).edit().putLong("last_checked_at", value).apply()
     }
 }

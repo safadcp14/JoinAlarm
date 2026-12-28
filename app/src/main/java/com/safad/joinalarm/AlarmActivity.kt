@@ -36,6 +36,7 @@ object AlarmTrigger {
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("count", count)
+            putExtra("target", Prefs.target(app))
         }
         val pi = PendingIntent.getActivity(
             app,
@@ -88,6 +89,12 @@ class AlarmActivity : Activity() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var oldAlarmVolume: Int = -1
     private lateinit var countText: TextView
+    private lateinit var targetText: TextView
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun fmt(n: Int): String =
+        java.text.NumberFormat.getNumberInstance().format(n.toLong())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -104,32 +111,64 @@ class AlarmActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
-            setBackgroundColor(Color.rgb(180, 0, 0))
+            setPadding(dp(32), dp(32), dp(32), dp(32))
+            setBackgroundColor(Color.rgb(198, 40, 40))
+        }
+        val eyebrow = TextView(this).apply {
+            text = "JOIN ALARM"
+            textSize = 14f
+            setTextColor(Color.rgb(255, 205, 210))
+            gravity = Gravity.CENTER
+            paint.isFakeBoldText = true
         }
         val title = TextView(this).apply {
             text = "TARGET HIT"
-            textSize = 42f
+            textSize = 40f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
+            paint.isFakeBoldText = true
+            setPadding(0, dp(8), 0, 0)
         }
         countText = TextView(this).apply {
-            textSize = 28f
+            textSize = 64f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, 32, 0, 48)
+            paint.isFakeBoldText = true
+            setPadding(0, dp(24), 0, 0)
+        }
+        val subtitle = TextView(this).apply {
+            text = "pending join requests"
+            textSize = 18f
+            setTextColor(Color.rgb(255, 224, 224))
+            gravity = Gravity.CENTER
+        }
+        targetText = TextView(this).apply {
+            textSize = 16f
+            setTextColor(Color.rgb(255, 205, 210))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(36))
         }
         val stop = Button(this).apply {
             text = "STOP ALARM"
-            textSize = 24f
-            setPadding(32, 32, 32, 32)
+            textSize = 20f
+            paint.isFakeBoldText = true
+            setTextColor(Color.rgb(198, 40, 40))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.WHITE)
+            }
+            setPadding(dp(48), dp(18), dp(48), dp(18))
             setOnClickListener {
                 AlarmTrigger.cancel(this@AlarmActivity)
                 finish()
             }
         }
+        root.addView(eyebrow)
         root.addView(title)
         root.addView(countText)
+        root.addView(subtitle)
+        root.addView(targetText)
         root.addView(stop)
         setContentView(root)
 
@@ -139,11 +178,13 @@ class AlarmActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        countText.text = "Pending: ${intent.getIntExtra("count", Prefs.lastCount(this))}"
+        countText.text = fmt(intent.getIntExtra("count", Prefs.lastCount(this)))
+        targetText.text = "Alarm target: ${fmt(intent.getIntExtra("target", Prefs.target(this)))}"
     }
 
     private fun startAlarm(count: Int) {
-        countText.text = "Pending: $count"
+        countText.text = fmt(count)
+        targetText.text = "Alarm target: ${fmt(intent.getIntExtra("target", Prefs.target(this)))}"
 
         val pm = getSystemService(PowerManager::class.java)
         wakeLock = pm.newWakeLock(

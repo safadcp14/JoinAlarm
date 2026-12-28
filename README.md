@@ -30,19 +30,21 @@ compatible with AGP 8.7.3, but the template method above avoids Gradle version f
 
 ## First run
 
-1. Enter API ID, API hash, phone with country code, channel, target
-2. Save + Login
-3. Enter code sent in Telegram app or SMS, Send Code
-4. If 2FA is on, enter password, Send Password
-5. Channel:
-   - Public: enter @username
-   - Private: tap List My Chats, copy id=... for your channel, paste that as channel
-6. Resolve Channel + Check Now
-7. Confirm Pending number matches Telegram app pending requests
-8. Tap the 3 permission buttons: Battery Unrestricted, Full Screen Notifications,
-   Do Not Disturb Access. Allow notifications too.
-9. Test Alarm, confirm it loops loud and Stop works
-10. Start Monitoring
+The app is a 4-step wizard (top tabs, Back/Continue at the bottom):
+
+1. **Login** — Enter API ID, API hash, phone with country code, tap
+   "Save & send login code". The code box appears when Telegram sends a code;
+   enter it and tap Verify code. If 2FA is on, the password box appears too.
+2. **Channel** — Public: enter @username. Private: tap
+   "Choose from my private channels…" and pick yours from the list.
+   Tap "Save channel & check pending now" and confirm the pending number
+   matches Telegram. Set your target and check interval here too.
+3. **Permissions** — Grant all 4: Notifications, Battery Unrestricted,
+   Full Screen Notifications, Do Not Disturb Access. Each row shows
+   ✓ Ready / ⚠ Needed.
+4. **Monitor** — Tap "Test alarm" first (confirm it loops loud and Stop
+   works), then "Start monitoring". The dashboard shows pending count,
+   progress to target, and a setup checklist.
 
 ## Requirements and limits
 

@@ -13,6 +13,10 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 
 class PollService : Service() {
+    companion object {
+        @Volatile var isRunning: Boolean = false
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
 
@@ -29,6 +33,7 @@ class PollService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createChannel()
         val openIntent = PendingIntent.getActivity(
             this,
@@ -65,6 +70,7 @@ class PollService : Service() {
 
     override fun onDestroy() {
         running = false
+        isRunning = false
         handler.removeCallbacks(loop)
         super.onDestroy()
     }
