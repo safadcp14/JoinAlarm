@@ -30,21 +30,22 @@ compatible with AGP 8.7.3, but the template method above avoids Gradle version f
 
 ## First run
 
-The app is a 4-step wizard (top tabs, Back/Continue at the bottom):
+The app shows one screen at a time, gated by state:
 
-1. **Login** — Enter API ID, API hash, phone with country code, tap
-   "Save & send login code". The code box appears when Telegram sends a code;
-   enter it and tap Verify code. If 2FA is on, the password box appears too.
-2. **Channel** — Public: enter @username. Private: tap
-   "Choose from my private channels…" and pick yours from the list.
-   Tap "Save channel & check pending now" and confirm the pending number
-   matches Telegram. Set your target and check interval here too.
-3. **Permissions** — Grant all 4: Notifications, Battery Unrestricted,
-   Full Screen Notifications, Do Not Disturb Access. Each row shows
-   ✓ Ready / ⚠ Needed.
-4. **Monitor** — Tap "Test alarm" first (confirm it loops loud and Stop
-   works), then "Start monitoring". The dashboard shows pending count,
-   progress to target, and a setup checklist.
+1. **Login** (only screen until login succeeds) — Enter API ID, API hash,
+   phone with country code, tap "Send login code". The code box appears
+   when Telegram sends a code; enter it and tap Verify code. If 2FA is
+   on, the password box appears too.
+2. **Add a channel** (only screen after login, until a channel is added) —
+   Public: enter @username. Private: tap "Choose from my chats…" and pick
+   yours. Set target + check interval, tap "Add channel & continue".
+   The monitor screen appears only once Telegram resolves the channel.
+3. **Monitor** — Pending count, progress to target, Start/Stop monitoring.
+   Channel, target and interval are read-only; tap **Edit**, confirm the
+   dialog, then **Save changes…** shows a summary of the exact changes
+   and asks again before applying. Small links at the bottom open
+   Permissions, Activity log, Test alarm and Log out. A permissions
+   warning row only appears when a permission is missing.
 
 ## Requirements and limits
 

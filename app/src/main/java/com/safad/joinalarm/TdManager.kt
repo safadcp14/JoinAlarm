@@ -12,6 +12,7 @@ object TdManager {
         fun onCount(count: Int)
         fun onChats(chats: List<Pair<Long, String>>) {}
         fun onAuthState(stateName: String, ready: Boolean) {}
+        fun onChannelResolved(success: Boolean) {}
     }
 
     @Volatile var listener: Listener? = null
@@ -189,6 +190,7 @@ object TdManager {
             Prefs.setChatId(ctx, numeric)
             Prefs.setAlarmed(ctx, false)
             status("Chat ID saved: $numeric. Checking...")
+            listener?.onChannelResolved(true)
             loadChats { checkNow() }
             return
         }
@@ -201,10 +203,14 @@ object TdManager {
                     Prefs.setChatTitle(ctx, result.title)
                     Prefs.setAlarmed(ctx, false)
                     status("Channel: ${result.title}\nid=${result.id}\nChecking...")
+                    listener?.onChannelResolved(true)
                     result.pendingJoinRequests?.let { onCount(it.totalCount) }
                     checkNow()
                 }
-                is TdApi.Error -> status("Resolve failed ${result.code}: ${result.message}")
+                is TdApi.Error -> {
+                    status("Resolve failed ${result.code}: ${result.message}")
+                    listener?.onChannelResolved(false)
+                }
             }
         }
     }
