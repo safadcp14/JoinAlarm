@@ -35,4 +35,5 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("com.github.tdlibx:td:1.8.56")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 }

@@ -28,7 +28,6 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -234,9 +233,22 @@ class MainActivity : Activity() {
 
         setContentView(root)
 
-        TdManager.listener = tdListener
+        TdManager.addListener(tdListener)
         val hasCreds = Prefs.apiId(this) != 0 && Prefs.apiHash(this).isNotBlank()
         if (hasCreds) TdManager.start(this)
+
+        // Auto-resume: if monitoring was left ON before the process died
+        // (reboot, OEM kill, force-stop cleared by this very launch), restart
+        // it instead of silently showing OFF and waiting for a manual tap.
+        // No TdManager.ready requirement here: the persisted session becomes
+        // ready asynchronously and the poll loop handles "not ready yet".
+        if (hasCreds && Prefs.monitoringEnabled(this) && Prefs.hasChannels(this)) {
+            if (PollService.start(this)) {
+                Watchdog.schedule(this)
+            } else {
+                Watchdog.schedule(this, delayMinutes = 0)
+            }
+        }
 
         refreshUi()
         appendLog(
@@ -260,9 +272,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (TdManager.listener === tdListener) {
-            TdManager.listener = null
-        }
+        // Only unregister this UI listener; PollService/watchdog keep theirs.
+        TdManager.removeListener(tdListener)
         super.onDestroy()
     }
 
@@ -1187,6 +1198,9 @@ class MainActivity : Activity() {
                 showPermissions = false
                 editing = false
                 logExpanded = false
+                // Stop monitoring/watchdog too, or the poll loop would spin
+                // forever against the now-logged-out session.
+                PollService.stop(this)
                 TdManager.logout()
                 appendLog("Logging out…")
                 refreshUi()
@@ -1272,7 +1286,9 @@ class MainActivity : Activity() {
 
     private fun toggleMonitoring() {
         if (PollService.isRunning) {
-            stopService(Intent(this, PollService::class.java))
+            // Clears the persisted flag + cancels watchdog first, so nothing
+            // (boot receiver / watchdog / auto-resume) revives it afterwards.
+            PollService.stop(this)
             appendLog("Monitoring stopped")
         } else {
             if (!TdManager.ready) {
@@ -1283,8 +1299,18 @@ class MainActivity : Activity() {
                 toast("Add a channel first")
                 return
             }
-            ContextCompat.startForegroundService(this, Intent(this, PollService::class.java))
-            appendLog("Monitoring started — keep the notification alive")
+            // Persist intent BEFORE starting: if the process dies right after,
+            // boot/watchdog/auto-resume still know monitoring should be on.
+            Prefs.setMonitoringEnabled(this, true)
+            if (PollService.start(this)) {
+                Watchdog.schedule(this)
+                appendLog("Monitoring started — keep the notification alive")
+            } else {
+                Prefs.setMonitoringEnabled(this, false)
+                toast("Couldn't start monitoring — check battery settings for this app")
+                appendLog("Monitoring start refused by the system")
+                return
+            }
         }
         refreshUi()
     }

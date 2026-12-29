@@ -46,6 +46,18 @@ object Prefs {
         prefs(ctx).edit().putInt("interval", interval.coerceAtLeast(30)).apply()
     }
 
+    /** Whether the user left monitoring ON. Survives reboot/process death so
+     *  the boot receiver, watchdog and app-open auto-resume can revive it.
+     *  Set only by explicit Start/Stop (and logout); never cleared by an
+     *  OS kill, otherwise resurrection would be impossible. commit() because
+     *  this infrequent flag must be durable even if the process dies at once. */
+    fun monitoringEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("monitoring_enabled", false)
+
+    fun setMonitoringEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean("monitoring_enabled", enabled).commit()
+    }
+
     // ------------------------------------------------------------------
     // Channels
     // ------------------------------------------------------------------

@@ -15,7 +15,18 @@ object TdManager {
         fun onChannelResolved(success: Boolean) {}
     }
 
-    @Volatile var listener: Listener? = null
+    // Multiple listeners: the UI (MainActivity) and the background service
+    // (PollService notification) / watchdog both need status + counts.
+    // CopyOnWriteArrayList: iteration is thread-safe without locking.
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<Listener>()
+
+    fun addListener(l: Listener) {
+        if (!listeners.contains(l)) listeners.add(l)
+    }
+
+    fun removeListener(l: Listener) {
+        listeners.remove(l)
+    }
     @Volatile var ready: Boolean = false
         private set
     @Volatile var authStateName: String = "not started"
@@ -25,7 +36,7 @@ object TdManager {
     private var appContext: Context? = null
 
     private fun status(text: String) {
-        listener?.onStatus(text)
+        listeners.forEach { try { it.onStatus(text) } catch (_: Exception) {} }
     }
 
     fun start(ctx: Context) {
@@ -129,7 +140,7 @@ object TdManager {
             }
             else -> status("Auth state: $authStateName")
         }
-        listener?.onAuthState(authStateName, ready)
+        listeners.forEach { try { it.onAuthState(authStateName, ready) } catch (_: Exception) {} }
     }
 
     fun submitPhone(ctx: Context, phone: String) {
@@ -190,7 +201,7 @@ object TdManager {
         if (numeric != null) {
             Prefs.setChannelResolved(ctx, trimmed, numeric)
             status("Chat ID saved: $numeric. Checking...")
-            listener?.onChannelResolved(true)
+            listeners.forEach { try { it.onChannelResolved(true) } catch (_: Exception) {} }
             loadChats { checkChannel(numeric, trimmed) }
             return
         }
@@ -201,13 +212,13 @@ object TdManager {
                 is TdApi.Chat -> {
                     Prefs.setChannelResolved(ctx, trimmed, result.id, result.title)
                     status("Channel: ${result.title}\nid=${result.id}\nChecking...")
-                    listener?.onChannelResolved(true)
+                    listeners.forEach { try { it.onChannelResolved(true) } catch (_: Exception) {} }
                     result.pendingJoinRequests?.let { onCount(result.id, it.totalCount) }
                     checkChannel(result.id, result.title)
                 }
                 is TdApi.Error -> {
                     status("Resolve failed for @$username ${result.code}: ${result.message}")
-                    listener?.onChannelResolved(false)
+                    listeners.forEach { try { it.onChannelResolved(false) } catch (_: Exception) {} }
                 }
             }
         }
@@ -240,7 +251,7 @@ object TdManager {
                                     remaining--
                                     if (remaining == 0) {
                                         val sorted = pairs.sortedBy { it.second }
-                                        listener?.onChats(sorted)
+                                        listeners.forEach { try { it.onChats(sorted) } catch (_: Exception) {} }
                                         status("Loaded ${sorted.size} chats — choose your channel from the list")
                                     }
                                 }
@@ -288,17 +299,22 @@ object TdManager {
         val channel = Prefs.findChannelByChatId(ctx, chatId) ?: return
         channel.lastCount = count
         channel.lastCheckedAt = System.currentTimeMillis()
-        listener?.onCount(chatId, count)
         val shouldFire = count >= channel.target && !channel.alarmed
-        if (shouldFire) {
-            channel.alarmed = true
-        }
         if (count < channel.target && channel.alarmed) {
             channel.alarmed = false
         }
-        Prefs.updateChannel(ctx, channel)
+        // Fire BEFORE persisting alarmed=true: if the process dies in between
+        // the alarm may repeat after restart (harmless) instead of being lost
+        // and suppressed forever (previous behaviour).
         if (shouldFire) {
-            AlarmTrigger.fire(ctx, count, channel.target, channel.displayName)
+            try {
+                AlarmTrigger.fire(ctx, count, channel.target, channel.displayName)
+            } catch (_: Exception) {
+            }
+            channel.alarmed = true
         }
+        Prefs.updateChannel(ctx, channel)
+        // Notify after persisting so listeners reading Prefs see fresh data.
+        listeners.forEach { try { it.onCount(chatId, count) } catch (_: Exception) {} }
     }
 }

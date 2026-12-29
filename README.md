@@ -58,10 +58,18 @@ The app shows one screen at a time, gated by state:
 
 - Your account must be admin in the channel with Invite Users / Add Subscribers
   permission. Owner account is safest.
-- Monitoring notification must stay alive. Do not force stop the app.
-  On Samsung, also set app battery to Unrestricted and lock it in Recents.
-- If phone is off, offline, or app is force stopped, no alarm until it is back.
-  On restart it checks exact pending count again, so target will still ring then.
+- Monitoring resumes on its own after phone restart (once you've unlocked
+  the phone once), app update, and ordinary process/OEM kills: leaving
+  monitoring ON is remembered, a boot receiver restarts the service, and a
+  5-minute watchdog restarts it (or checks directly) if it died. Still set
+  app battery to Unrestricted on Samsung (and allow autostart where your
+  OEM asks) — aggressive OEM killers can delay the watchdog.
+- Nothing can run while the phone is off, the app is force stopped, or
+  there is no network — no alarm until it is back. Force stop also blocks
+  auto-restart until you open the app once (monitoring then resumes
+  automatically). On any return it checks the exact pending count again,
+  so a target crossed while away will still ring then (unless that channel
+  had already alarmed and stayed above target).
 - Alarm rings once per crossing, per channel. It resets automatically when that
   channel's pending drops below its target. Changing a channel's target also
   resets its alarm flag, so it can ring again on the next check.
