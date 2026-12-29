@@ -41,10 +41,14 @@ class PollService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val channelCount = Prefs.channels(this).size
         val notif = NotificationCompat.Builder(this, "monitor")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Join Alarm monitoring")
-            .setContentText("Checking pending join requests")
+            .setContentText(
+                if (channelCount > 1) "Checking pending join requests for $channelCount channels"
+                else "Checking pending join requests"
+            )
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

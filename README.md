@@ -1,8 +1,8 @@
 # Join Alarm, TDLib version
 
 Android app that logs in as your Telegram account with TDLib, polls exact pending
-join requests for one channel/group, and rings a looping full-screen alarm at target.
-No bot.
+join requests for one or more channels/groups, and rings a looping full-screen alarm
+when any channel reaches its own target. No bot.
 
 ## Build, recommended way
 
@@ -39,13 +39,20 @@ The app shows one screen at a time, gated by state:
 2. **Add a channel** (only screen after login, until a channel is added) —
    Public: enter @username. Private: tap "Choose from my chats…" and pick
    yours. Set target + check interval, tap "Add channel & continue".
-   The monitor screen appears only once Telegram resolves the channel.
+   The monitor screen appears once the channel is saved; it resolves in the
+   background and shows "Not resolved" on its card until Telegram confirms it.
 3. **Monitor** — Pending count, progress to target, Start/Stop monitoring.
-   Channel, target and interval are read-only; tap **Edit**, confirm the
-   dialog, then **Save changes…** shows a summary of the exact changes
-   and asks again before applying. Small links at the bottom open
-   Permissions, Activity log, Test alarm and Log out. A permissions
-   warning row only appears when a permission is missing.
+   The hero shows the selected channel; below it, **Monitored channels** lists
+   every channel with its own count/target/progress/last-checked and
+   Alarm-hit/Watching status — tap a card (or **View**) to show it in the hero.
+   **Add another channel** on the same screen adds more channels, each ringing
+   independently at its own target; **Remove** on a card deletes one (removing
+   the last one returns to the add-channel screen). The selected channel,
+   its target and the (global) check interval are read-only; tap **Edit**,
+   confirm the dialog, then **Save changes…** shows a summary of the exact
+   changes and asks again before applying. Small links at the bottom open
+   Permissions, Activity log, Test alarm (for the selected channel) and Log out.
+   A permissions warning row only appears when a permission is missing.
 
 ## Requirements and limits
 
@@ -55,8 +62,9 @@ The app shows one screen at a time, gated by state:
   On Samsung, also set app battery to Unrestricted and lock it in Recents.
 - If phone is off, offline, or app is force stopped, no alarm until it is back.
   On restart it checks exact pending count again, so target will still ring then.
-- Alarm rings once per crossing. It resets automatically when pending drops
-  below target. Reset Alarm Flag button forces it to ring again on next check.
+- Alarm rings once per crossing, per channel. It resets automatically when that
+  channel's pending drops below its target. Changing a channel's target also
+  resets its alarm flag, so it can ring again on the next check.
 - Polling is backup. TDLib also pushes pending count changes live when chat is loaded.
 - Changing API ID/hash after login: clear app data first, then login again.
 

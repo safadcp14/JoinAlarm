@@ -9,7 +9,7 @@ import java.io.File
 object TdManager {
     interface Listener {
         fun onStatus(text: String)
-        fun onCount(count: Int)
+        fun onCount(chatId: Long, count: Int)
         fun onChats(chats: List<Pair<Long, String>>) {}
         fun onAuthState(stateName: String, ready: Boolean) {}
         fun onChannelResolved(success: Boolean) {}
@@ -65,8 +65,8 @@ object TdManager {
             is TdApi.UpdateAuthorizationState -> handleAuth(update.authorizationState)
             is TdApi.UpdateChatPendingJoinRequests -> {
                 val ctx = appContext ?: return
-                if (update.chatId == Prefs.chatId(ctx)) {
-                    onCount(update.pendingJoinRequests?.totalCount ?: 0)
+                if (Prefs.findChannelByChatId(ctx, update.chatId) != null) {
+                    onCount(update.chatId, update.pendingJoinRequests?.totalCount ?: 0)
                 }
             }
             is TdApi.UpdateConnectionState -> {
@@ -174,41 +174,39 @@ object TdManager {
         }
     }
 
-    fun resolveChannel(ctx: Context) {
+    /** Resolves one monitored channel (by its typed/picked input) to a chat ID. */
+    fun resolveChannel(ctx: Context, input: String) {
         start(ctx)
         if (!ready) {
             status("Not logged in yet")
             return
         }
-        val input = Prefs.channel(ctx).trim()
-        if (input.isBlank()) {
+        val trimmed = input.trim()
+        if (trimmed.isBlank()) {
             status("Enter @username or chat ID")
             return
         }
-        val numeric = input.toLongOrNull()
+        val numeric = trimmed.toLongOrNull()
         if (numeric != null) {
-            Prefs.setChatId(ctx, numeric)
-            Prefs.setAlarmed(ctx, false)
+            Prefs.setChannelResolved(ctx, trimmed, numeric)
             status("Chat ID saved: $numeric. Checking...")
             listener?.onChannelResolved(true)
-            loadChats { checkNow() }
+            loadChats { checkChannel(numeric, trimmed) }
             return
         }
-        val username = input.substringAfterLast("/").removePrefix("@")
+        val username = trimmed.substringAfterLast("/").removePrefix("@")
         status("Resolving @$username...")
         send(TdApi.SearchPublicChat(username)) { result ->
             when (result) {
                 is TdApi.Chat -> {
-                    Prefs.setChatId(ctx, result.id)
-                    Prefs.setChatTitle(ctx, result.title)
-                    Prefs.setAlarmed(ctx, false)
+                    Prefs.setChannelResolved(ctx, trimmed, result.id, result.title)
                     status("Channel: ${result.title}\nid=${result.id}\nChecking...")
                     listener?.onChannelResolved(true)
-                    result.pendingJoinRequests?.let { onCount(it.totalCount) }
-                    checkNow()
+                    result.pendingJoinRequests?.let { onCount(result.id, it.totalCount) }
+                    checkChannel(result.id, result.title)
                 }
                 is TdApi.Error -> {
-                    status("Resolve failed ${result.code}: ${result.message}")
+                    status("Resolve failed for @$username ${result.code}: ${result.message}")
                     listener?.onChannelResolved(false)
                 }
             }
@@ -255,41 +253,52 @@ object TdManager {
         }
     }
 
+    /** Checks every monitored channel; unresolved ones are resolved first. */
     fun checkNow() {
         val ctx = appContext ?: return
         if (!ready) {
             status("Not logged in yet")
             return
         }
-        val chatId = Prefs.chatId(ctx)
-        if (chatId == 0L) {
-            if (Prefs.channel(ctx).isNotBlank()) {
-                resolveChannel(ctx)
-            } else {
-                status("Set channel first")
-            }
+        val channels = Prefs.channels(ctx)
+        if (channels.isEmpty()) {
+            status("Set a channel first")
             return
         }
-        send(TdApi.GetChatJoinRequests(chatId, "", "", null, 1)) { result ->
-            when (result) {
-                is TdApi.ChatJoinRequests -> onCount(result.totalCount)
-                is TdApi.Error -> status("Check failed ${result.code}: ${result.message}")
+        for (channel in channels) {
+            if (channel.chatId == 0L) {
+                resolveChannel(ctx, channel.input)
+            } else {
+                checkChannel(channel.chatId, channel.displayName)
             }
         }
     }
 
-    private fun onCount(count: Int) {
-        val ctx = appContext ?: return
-        Prefs.setLastCount(ctx, count)
-        Prefs.setLastCheckedAt(ctx, System.currentTimeMillis())
-        listener?.onCount(count)
-        val target = Prefs.target(ctx)
-        if (count >= target && !Prefs.alarmed(ctx)) {
-            Prefs.setAlarmed(ctx, true)
-            AlarmTrigger.fire(ctx, count)
+    private fun checkChannel(chatId: Long, label: String) {
+        send(TdApi.GetChatJoinRequests(chatId, "", "", null, 1)) { result ->
+            when (result) {
+                is TdApi.ChatJoinRequests -> onCount(chatId, result.totalCount)
+                is TdApi.Error -> status("Check failed for $label ${result.code}: ${result.message}")
+            }
         }
-        if (count < target && Prefs.alarmed(ctx)) {
-            Prefs.setAlarmed(ctx, false)
+    }
+
+    private fun onCount(chatId: Long, count: Int) {
+        val ctx = appContext ?: return
+        val channel = Prefs.findChannelByChatId(ctx, chatId) ?: return
+        channel.lastCount = count
+        channel.lastCheckedAt = System.currentTimeMillis()
+        listener?.onCount(chatId, count)
+        val shouldFire = count >= channel.target && !channel.alarmed
+        if (shouldFire) {
+            channel.alarmed = true
+        }
+        if (count < channel.target && channel.alarmed) {
+            channel.alarmed = false
+        }
+        Prefs.updateChannel(ctx, channel)
+        if (shouldFire) {
+            AlarmTrigger.fire(ctx, count, channel.target, channel.displayName)
         }
     }
 }

@@ -40,7 +40,8 @@ private class PermRow(val status: TextView, val button: Button)
  * Gated single-purpose screens — only one is ever visible:
  *  - not logged in          -> login only
  *  - logged in, no channel  -> add-channel only
- *  - channel added          -> monitor only (settings read-only until Edit is confirmed)
+ *  - channel added          -> monitor only (settings read-only until Edit is confirmed);
+ *                              more channels can be added from the monitor screen
  *  - permissions            -> only reachable from the monitor screen
  */
 class MainActivity : Activity() {
@@ -74,8 +75,8 @@ class MainActivity : Activity() {
     private var showPermissions = false
     private var editing = false
     private var logExpanded = false
-    private var channelTransition = false
-    private var transitionToMonitor = false
+    private var selectedKey: String? = null
+    private var lastChannelsSignature = ""
     private var pickerField: EditText? = null
     private var pickedChatId = 0L
     private var pickedChatTitle = ""
@@ -107,11 +108,16 @@ class MainActivity : Activity() {
     private lateinit var monitorStateText: TextView
     private lateinit var monitorToggleButton: Button
     private lateinit var permWarnRow: TextView
+    private lateinit var channelsSection: LinearLayout
+    private lateinit var channelsBox: LinearLayout
+    private lateinit var addChannelField: EditText
+    private lateinit var addTargetField: EditText
     private lateinit var summaryCard: LinearLayout
     private lateinit var summaryChannelValue: TextView
     private lateinit var summaryTargetValue: TextView
     private lateinit var summaryIntervalValue: TextView
     private lateinit var editCard: LinearLayout
+    private lateinit var editScopeText: TextView
     private lateinit var editChannelField: EditText
     private lateinit var editTargetField: EditText
     private lateinit var editIntervalField: EditText
@@ -134,8 +140,12 @@ class MainActivity : Activity() {
             }
         }
 
-        override fun onCount(count: Int) {
-            runOnUiThread { updateCountUi(count) }
+        override fun onCount(chatId: Long, count: Int) {
+            runOnUiThread {
+                // Rebuilds the channel list on the monitor screen; the hero
+                // follows the selected channel (see refreshMonitor).
+                if (::screens.isInitialized) refreshUi()
+            }
         }
 
         override fun onChats(chats: List<Pair<Long, String>>) {
@@ -147,13 +157,7 @@ class MainActivity : Activity() {
         }
 
         override fun onChannelResolved(success: Boolean) {
-            runOnUiThread {
-                if (channelTransition) {
-                    channelTransition = false
-                    transitionToMonitor = false
-                }
-                refreshUi()
-            }
+            runOnUiThread { refreshUi() }
         }
     }
 
@@ -271,19 +275,18 @@ class MainActivity : Activity() {
         val idx = when {
             showPermissions -> scrPermissions
             !TdManager.ready -> scrLogin
-            Prefs.chatId(this) != 0L -> scrMonitor
-            channelTransition && transitionToMonitor -> scrMonitor
+            Prefs.hasChannels(this) -> scrMonitor
             else -> scrSetup
         }
         screens.forEachIndexed { i, s ->
             s.visibility = if (i == idx) View.VISIBLE else View.GONE
         }
         if (idx != lastScreen) {
-            // Entering the setup screen: show the saved values (e.g. after a
-            // failed channel resolve bounced the user back here).
+            // Entering the setup screen (no channels yet): fresh first-channel
+            // fields, keeping the saved global check interval.
             if (idx == scrSetup && ::channelField.isInitialized) {
-                channelField.setText(Prefs.channel(this))
-                targetField.setText(Prefs.target(this).toString())
+                channelField.setText("")
+                targetField.setText("1000")
                 intervalField.setText(Prefs.intervalSec(this).toString())
             }
             lastScreen = idx
@@ -406,14 +409,14 @@ class MainActivity : Activity() {
         s.addView(
             makeHeading(
                 "Add a channel to monitor",
-                "Pick the channel/group where you're an admin. The alarm watches its pending join requests."
+                "Pick the channel/group where you're an admin. The alarm watches its pending join requests. You can add more channels later, each with its own target."
             )
         )
 
         val card = makeCard()
 
         card.addView(makeLabel("Channel"))
-        channelField = makeInput("@yourchannel or -1001234567890", Prefs.channel(this))
+        channelField = makeInput("@yourchannel or -1001234567890", "")
         card.addView(channelField)
         card.addView(makeHelper("Public: @username. Private: use the pick list below."))
         card.addView(makeSecondaryButton("Choose from my chats…") {
@@ -423,7 +426,7 @@ class MainActivity : Activity() {
         card.addView(makeLabel("Ring when pending requests reach"))
         targetField = makeInput(
             "1000",
-            Prefs.target(this).toString(),
+            "1000",
             InputType.TYPE_CLASS_NUMBER
         )
         card.addView(targetField)
@@ -558,6 +561,38 @@ class MainActivity : Activity() {
         }
         s.addView(permWarnRow)
 
+        // Monitored channels: one card per channel, each with its own
+        // target/alarm state; tapping a card views it in the hero above.
+        channelsSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val channelsCard = makeCard()
+        addCardTitle(
+            channelsCard,
+            "Monitored channels",
+            "Each channel rings independently at its own target."
+        )
+        channelsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        channelsCard.addView(channelsBox)
+        channelsSection.addView(channelsCard)
+
+        // Add another channel (same fields as the first-channel setup screen).
+        val addCard = makeCard()
+        addCardTitle(addCard, "Add another channel")
+        addCard.addView(makeLabel("Channel"))
+        addChannelField = makeInput("@yourchannel or -1001234567890", "")
+        addCard.addView(addChannelField)
+        addCard.addView(makeHelper("Public: @username. Private: use the pick list below."))
+        addCard.addView(makeSecondaryButton("Choose from my chats…") {
+            chooseFromMyChats(addChannelField)
+        })
+        addCard.addView(makeLabel("Ring when pending requests reach"))
+        addTargetField = makeInput("1000", "1000", InputType.TYPE_CLASS_NUMBER)
+        addCard.addView(addTargetField)
+        addCard.addView(makePrimaryButton("Add channel") { addAnotherChannel() })
+        channelsSection.addView(addCard)
+        s.addView(channelsSection)
+
         // Read-only settings summary (+ Edit, which asks for confirmation first)
         summaryCard = makeCard()
         val summaryTitleRow = LinearLayout(this).apply {
@@ -565,7 +600,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val summaryTitle = TextView(this).apply {
-            text = "Channel & alarm"
+            text = "Channels & alarm"
             textSize = 17f
             setTextColor(colorText)
             paint.isFakeBoldText = true
@@ -578,7 +613,7 @@ class MainActivity : Activity() {
         summaryTitleRow.addView(editLink)
         summaryCard.addView(summaryTitleRow)
 
-        val (channelRow, channelValue) = makeSettingRow("Channel")
+        val (channelRow, channelValue) = makeSettingRow("Channels")
         summaryChannelValue = channelValue
         summaryCard.addView(channelRow)
         val (targetRow, targetValue) = makeSettingRow("Target")
@@ -592,6 +627,8 @@ class MainActivity : Activity() {
         // Edit form (only after Edit is confirmed; Save asks again with a summary)
         editCard = makeCard().apply { visibility = View.GONE }
         addCardTitle(editCard, "Edit settings", "Nothing changes until you confirm Save.")
+        editScopeText = makeHelper("")
+        editCard.addView(editScopeText)
 
         editCard.addView(makeLabel("Channel"))
         editChannelField = makeInput("@yourchannel or -1001234567890", "")
@@ -626,7 +663,9 @@ class MainActivity : Activity() {
         }
         linksRow.addView(
             makeRowLink("Test alarm", colorPrimary) {
-                AlarmTrigger.fire(this@MainActivity, Prefs.lastCount(this@MainActivity))
+                selectedChannel()?.let { ch ->
+                    AlarmTrigger.fire(this@MainActivity, ch.lastCount, ch.target, ch.displayName)
+                } ?: AlarmTrigger.fire(this@MainActivity, 0, 1000, "")
                 appendLog("Test alarm fired")
             }
         )
@@ -825,12 +864,21 @@ class MainActivity : Activity() {
         editCard.visibility = if (editing) View.VISIBLE else View.GONE
         linksRow.visibility = if (editing) View.GONE else View.VISIBLE
         logCard.visibility = if (logExpanded && !editing) View.VISIBLE else View.GONE
+        channelsSection.visibility = if (editing) View.GONE else View.VISIBLE
 
-        summaryChannelValue.text = channelName()
-        summaryTargetValue.text = "${fmt(Prefs.target(this))} pending"
+        val channels = Prefs.channels(this)
+        val selected = selectedChannel()
+        summaryChannelValue.text = if (channels.size == 1) {
+            selected?.displayName ?: "Not set"
+        } else {
+            "${channels.size} channels"
+        }
+        summaryTargetValue.text = selected?.let { "${fmt(it.target)} pending" } ?: "—"
         summaryIntervalValue.text = "${Prefs.intervalSec(this)}s"
 
-        updateCountUi(Prefs.lastCount(this))
+        rebuildChannelList()
+
+        updateCountUi()
     }
 
     private fun refreshPermissions() {
@@ -867,34 +915,218 @@ class MainActivity : Activity() {
         permSummary.setTextColor(if (c == 4) colorGreen else colorAmber)
     }
 
-    private fun updateCountUi(count: Int) {
+    /** The channel shown in the hero: the tapped one, defaulting to the first. */
+    private fun selectedChannel(): ChannelAlert? {
+        val channels = Prefs.channels(this)
+        if (channels.isEmpty()) {
+            selectedKey = null
+            return null
+        }
+        val found = channels.firstOrNull { it.input.equals(selectedKey, ignoreCase = true) }
+        val selected = found ?: channels.first()
+        selectedKey = selected.input
+        return selected
+    }
+
+    private fun selectChannel(input: String) {
+        selectedKey = input
+        refreshUi()
+    }
+
+    private fun updateCountUi() {
         if (!::heroCount.isInitialized) return
-        val target = Prefs.target(this)
-        val pct = if (target > 0) {
-            ((count.toLong() * 100L) / target.toLong()).toInt().coerceIn(0, 100)
+        val channel = selectedChannel()
+        if (channel == null) {
+            heroCount.text = "0"
+            heroTarget.text = ""
+            heroProgress.progress = 0
+            heroChannel.text = "Channel: Not set"
+            heroMeta.text = "Add a channel to start monitoring"
+            return
+        }
+        val pct = if (channel.target > 0) {
+            ((channel.lastCount.toLong() * 100L) / channel.target.toLong()).toInt().coerceIn(0, 100)
         } else {
             0
         }
-        heroCount.text = fmt(count)
-        heroTarget.text = "/ ${fmt(target)}"
+        heroCount.text = fmt(channel.lastCount)
+        heroTarget.text = "/ ${fmt(channel.target)}"
         heroProgress.progress = pct
-        heroChannel.text = channelDisplay()
-        val last = Prefs.lastCheckedAt(this)
-        val lastText = if (last == 0L) {
-            "Not checked yet"
+        heroChannel.text = channelDisplay(channel)
+        val lastText = if (channel.lastCheckedAt == 0L) {
+            if (channel.chatId == 0L) "Not resolved yet" else "Not checked yet"
         } else {
-            "Last checked " + SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(last))
+            "Last checked " +
+                SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(channel.lastCheckedAt))
         }
         heroMeta.text = "$lastText · every ${Prefs.intervalSec(this)}s"
     }
 
-    private fun channelName(): String {
-        val title = Prefs.chatTitle(this)
-        if (title.isNotBlank()) return title
-        return Prefs.channel(this).ifBlank { "Not set" }
+    private fun channelDisplay(channel: ChannelAlert): String {
+        val name = "Channel: ${channel.displayName}"
+        return if (channel.chatId == 0L) "$name (not resolved yet)" else name
     }
 
-    private fun channelDisplay(): String = "Channel: ${channelName()}"
+    // ------------------------------------------------------------------
+    // Monitored-channel list (one card per channel)
+    // ------------------------------------------------------------------
+
+    private fun rebuildChannelList() {
+        if (!::channelsBox.isInitialized) return
+        val channels = Prefs.channels(this)
+        val selected = selectedChannel()
+        val signature = (selected?.input ?: "") + "|" + channels.joinToString(";") {
+            "${it.input}|${it.chatId}|${it.title}|${it.target}|${it.lastCount}|${it.lastCheckedAt}|${it.alarmed}"
+        }
+        if (signature == lastChannelsSignature && channelsBox.childCount > 0) return
+        lastChannelsSignature = signature
+        channelsBox.removeAllViews()
+        if (channels.isEmpty()) {
+            channelsBox.addView(TextView(this).apply {
+                text = "No channels yet."
+                textSize = 14f
+                setTextColor(colorMuted)
+            })
+            return
+        }
+        channels.forEach { channel ->
+            val isSelected = selected != null && selected.input.equals(channel.input, ignoreCase = true)
+            channelsBox.addView(makeChannelCard(channel, isSelected))
+        }
+    }
+
+    private fun makeChannelCard(channel: ChannelAlert, isSelected: Boolean): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(colorBg, 12, colorBorder)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+            setOnClickListener { selectChannel(channel.input) }
+        }
+
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleView = TextView(this).apply {
+            text = channel.displayName
+            textSize = 16f
+            setTextColor(colorText)
+            paint.isFakeBoldText = true
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val status = makePill("")
+        when {
+            channel.chatId == 0L -> setPill(status, "Not resolved", colorAmberBg, colorAmber)
+            channel.alarmed -> setPill(status, "● Alarm hit", colorRedBg, colorRed)
+            else -> setPill(status, "Watching", colorGreenBg, colorGreen)
+        }
+        titleRow.addView(titleView)
+        titleRow.addView(status)
+        card.addView(titleRow)
+
+        val subline = buildString {
+            if (channel.title.isNotBlank() && channel.input != channel.title) append(channel.input)
+            if (channel.chatId != 0L) {
+                if (isNotEmpty()) append("  ·  ")
+                append("ID $channel.chatId")
+            }
+        }
+        if (subline.isNotBlank()) {
+            card.addView(TextView(this).apply {
+                text = subline
+                textSize = 12f
+                setTextColor(colorMuted)
+                setPadding(0, dp(2), 0, 0)
+            })
+        }
+
+        val pct = if (channel.target > 0) {
+            ((channel.lastCount.toLong() * 100L) / channel.target.toLong()).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+        card.addView(TextView(this).apply {
+            text = "${fmt(channel.lastCount)} / ${fmt(channel.target)} pending"
+            textSize = 14f
+            setTextColor(colorText)
+            setPadding(0, dp(8), 0, 0)
+        })
+        card.addView(
+            ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = pct
+                progressTintList = ColorStateList.valueOf(colorPrimary)
+                backgroundTintList = ColorStateList.valueOf(colorGreyBg)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(8)
+                ).apply { topMargin = dp(6) }
+            }
+        )
+        val lastText = if (channel.lastCheckedAt == 0L) {
+            "Not checked yet"
+        } else {
+            "Last checked " +
+                SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(channel.lastCheckedAt))
+        }
+        card.addView(TextView(this).apply {
+            text = lastText
+            textSize = 12f
+            setTextColor(colorMuted)
+            setPadding(0, dp(4), 0, 0)
+        })
+
+        val buttonRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        }
+        val viewBtn = makeSecondaryButton(if (isSelected) "Viewing ✓" else "View") {
+            selectChannel(channel.input)
+        }.apply {
+            isEnabled = !isSelected
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply { rightMargin = dp(6) }
+        }
+        val removeBtn = makeSecondaryButton("Remove") {
+            confirmRemoveChannel(channel)
+        }.apply {
+            setTextColor(colorRed)
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            ).apply { leftMargin = dp(6) }
+        }
+        buttonRow.addView(viewBtn)
+        buttonRow.addView(removeBtn)
+        card.addView(buttonRow)
+        return card
+    }
+
+    private fun confirmRemoveChannel(channel: ChannelAlert) {
+        AlertDialog.Builder(this)
+            .setTitle("Remove channel?")
+            .setMessage(
+                "${channel.displayName} will stop being monitored and its alarm " +
+                    "target (${fmt(channel.target)} pending) will be deleted."
+            )
+            .setPositiveButton("Remove") { _, _ ->
+                val wasAlarmed = channel.alarmed
+                Prefs.removeChannel(this, channel.input)
+                if (channel.input.equals(selectedKey, ignoreCase = true)) selectedKey = null
+                if (wasAlarmed) AlarmTrigger.cancel(this)
+                lastChannelsSignature = ""
+                appendLog("Removed channel ${channel.displayName}")
+                refreshUi()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
 
     // ------------------------------------------------------------------
     // Login actions
@@ -920,16 +1152,8 @@ class MainActivity : Activity() {
             toast("Fill in API ID, API hash and phone")
             return
         }
-        // Keep any previously saved channel/target/interval untouched.
-        Prefs.saveSettings(
-            this,
-            apiId,
-            apiHashField.text.toString(),
-            phone,
-            Prefs.channel(this),
-            Prefs.target(this),
-            Prefs.intervalSec(this)
-        )
+        // Keep any previously saved channels/targets/interval untouched.
+        Prefs.saveCredentials(this, apiId, apiHashField.text.toString(), phone)
         TdManager.start(this)
         TdManager.submitPhone(this, phone)
         appendLog("Requesting a login code for $phone…")
@@ -963,8 +1187,6 @@ class MainActivity : Activity() {
                 showPermissions = false
                 editing = false
                 logExpanded = false
-                channelTransition = false
-                transitionToMonitor = false
                 TdManager.logout()
                 appendLog("Logging out…")
                 refreshUi()
@@ -985,16 +1207,64 @@ class MainActivity : Activity() {
             toast("Enter your channel first")
             return
         }
+        if (duplicateChannel(channel, channelField) != null) return
         val target = parseTarget(targetField) ?: return
         val interval = parseInterval(intervalField)
 
-        persistChannelSettings(channel, target, interval, channelField)
-        channelTransition = true
-        transitionToMonitor = false
-        appendLog("Adding channel $channel…")
-        TdManager.resolveChannel(this)
+        val added = Prefs.addChannel(this, channel, target, pickedTitleFor(channelField))
+        pickedChatId = 0L
+        pickedChatTitle = ""
+        Prefs.setInterval(this, interval)
+        selectedKey = added.input
+        lastChannelsSignature = ""
+        appendLog("Adding channel ${added.displayName}…")
+        TdManager.resolveChannel(this, added.input)
         refreshUi()
     }
+
+    /** Adds another monitored channel from the monitor screen. */
+    private fun addAnotherChannel() {
+        val channel = addChannelField.text.toString().trim()
+        if (channel.isBlank()) {
+            addChannelField.error = "Enter @username or chat ID"
+            addChannelField.requestFocus()
+            toast("Enter a channel first")
+            return
+        }
+        if (duplicateChannel(channel, addChannelField) != null) return
+        val target = parseTarget(addTargetField) ?: return
+
+        val added = Prefs.addChannel(this, channel, target, pickedTitleFor(addChannelField))
+        pickedChatId = 0L
+        pickedChatTitle = ""
+        addChannelField.setText("")
+        addTargetField.setText("1000")
+        selectedKey = added.input
+        lastChannelsSignature = ""
+        appendLog("Adding channel ${added.displayName}…")
+        TdManager.resolveChannel(this, added.input)
+        refreshUi()
+    }
+
+    /** Returns the already-monitored channel for this input, if any (and flags the field). */
+    private fun duplicateChannel(input: String, field: EditText): ChannelAlert? {
+        val byInput = Prefs.findChannelByInput(this, input)
+        val numeric = input.trim().toLongOrNull()
+        val duplicate = byInput ?: numeric?.let { Prefs.findChannelByChatId(this, it) }
+        if (duplicate != null) {
+            field.error = "Already monitored"
+            field.requestFocus()
+            toast("${duplicate.displayName} is already monitored — remove it first to re-add")
+        }
+        return duplicate
+    }
+
+    /** Title picked from "my chats" for this field, if the field still holds that chat ID. */
+    private fun pickedTitleFor(field: EditText): String =
+        if (pickedChatId != 0L &&
+            field.text.toString().trim() == pickedChatId.toString() &&
+            pickedChatTitle.isNotBlank()
+        ) pickedChatTitle else ""
 
     // ------------------------------------------------------------------
     // Monitor: start/stop + confirmed editing
@@ -1009,7 +1279,7 @@ class MainActivity : Activity() {
                 toast("Log in first")
                 return
             }
-            if (Prefs.channel(this).isBlank()) {
+            if (!Prefs.hasChannels(this)) {
                 toast("Add a channel first")
                 return
             }
@@ -1022,15 +1292,21 @@ class MainActivity : Activity() {
     private fun confirmEnterEdit() {
         AlertDialog.Builder(this)
             .setTitle("Edit settings?")
-            .setMessage("Channel, target and check interval will become editable. Nothing changes until you tap Save changes and confirm the summary.")
+            .setMessage("The selected channel, its target and the check interval will become editable. Other channels are untouched. Nothing changes until you tap Save changes and confirm the summary.")
             .setPositiveButton("Edit settings") { _, _ -> openEditForm() }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
     private fun openEditForm() {
-        editChannelField.setText(Prefs.channel(this))
-        editTargetField.setText(Prefs.target(this).toString())
+        val selected = selectedChannel()
+        if (selected == null) {
+            toast("Add a channel first")
+            return
+        }
+        editScopeText.text = "Editing: ${selected.displayName} — target and interval are per-channel / global as labelled."
+        editChannelField.setText(selected.input)
+        editTargetField.setText(selected.target.toString())
         editIntervalField.setText(Prefs.intervalSec(this).toString())
         pickedChatId = 0L
         pickedChatTitle = ""
@@ -1039,6 +1315,11 @@ class MainActivity : Activity() {
     }
 
     private fun confirmSaveEdit() {
+        val selected = selectedChannel()
+        if (selected == null) {
+            toast("Add a channel first")
+            return
+        }
         val channel = editChannelField.text.toString().trim()
         if (channel.isBlank()) {
             editChannelField.error = "Enter @username or chat ID"
@@ -1046,15 +1327,29 @@ class MainActivity : Activity() {
             toast("Enter your channel first")
             return
         }
+        val channelChanged = !channel.equals(selected.input, ignoreCase = true)
+        if (channelChanged) {
+            val clash = Prefs.channels(this).firstOrNull {
+                !it.input.equals(selected.input, ignoreCase = true) &&
+                    (it.input.equals(channel, ignoreCase = true) ||
+                        (channel.toLongOrNull() != null && it.chatId == channel.toLongOrNull()))
+            }
+            if (clash != null) {
+                editChannelField.error = "Already monitored"
+                editChannelField.requestFocus()
+                toast("${clash.displayName} is already monitored — pick a different channel")
+                return
+            }
+        }
         val target = parseTarget(editTargetField) ?: return
         val interval = parseInterval(editIntervalField)
 
-        val oldChannel = Prefs.channel(this)
-        val oldTarget = Prefs.target(this)
+        val oldChannel = selected.input
+        val oldTarget = selected.target
         val oldInterval = Prefs.intervalSec(this)
         val lines = mutableListOf<String>()
-        if (channel != oldChannel) {
-            lines.add("Channel: ${channelName()} → $channel")
+        if (channelChanged) {
+            lines.add("Channel: ${selected.displayName} → $channel")
         }
         if (target != oldTarget) {
             lines.add("Target: ${fmt(oldTarget)} → ${fmt(target)} pending")
@@ -1073,30 +1368,47 @@ class MainActivity : Activity() {
             .setTitle("Save changes?")
             .setMessage(lines.joinToString("\n") + "\n\nApply these changes?")
             .setPositiveButton("Save changes") { _, _ ->
-                applyEdit(channel, target, interval, changedChannel = channel != oldChannel)
+                applyEdit(selected.input, channel, target, interval, changedChannel = channelChanged)
             }
             .setNegativeButton("Keep editing", null)
             .show()
     }
 
-    private fun applyEdit(channel: String, target: Int, interval: Int, changedChannel: Boolean) {
-        persistChannelSettings(channel, target, interval, editChannelField)
+    private fun applyEdit(
+        oldInput: String,
+        channel: String,
+        target: Int,
+        interval: Int,
+        changedChannel: Boolean
+    ) {
+        if (changedChannel) {
+            val updated = Prefs.updateChannelInput(
+                this, oldInput, channel, target, pickedTitleFor(editChannelField)
+            )
+            pickedChatId = 0L
+            pickedChatTitle = ""
+            selectedKey = updated?.input ?: channel
+        } else {
+            Prefs.updateChannelTarget(this, oldInput, target)
+            selectedKey = oldInput
+        }
+        Prefs.setInterval(this, interval)
         editing = false
+        lastChannelsSignature = ""
         appendLog("Settings saved")
         if (changedChannel) {
-            // Chat ID is cleared by saveSettings; stay on Monitor while the
-            // new channel resolves (refreshUi honours channelTransition).
-            channelTransition = true
-            transitionToMonitor = true
-            TdManager.resolveChannel(this)
+            TdManager.resolveChannel(this, channel)
         }
         refreshUi()
     }
 
     private fun confirmCancelEdit() {
-        val dirty = editChannelField.text.toString().trim() != Prefs.channel(this) ||
-            editTargetField.text.toString().trim().toIntOrNull() != Prefs.target(this) ||
-            editIntervalField.text.toString().trim().toIntOrNull() != Prefs.intervalSec(this)
+        val selected = selectedChannel()
+        val dirty = selected != null && (
+            !editChannelField.text.toString().trim().equals(selected.input, ignoreCase = true) ||
+                editTargetField.text.toString().trim().toIntOrNull() != selected.target ||
+                editIntervalField.text.toString().trim().toIntOrNull() != Prefs.intervalSec(this)
+            )
         if (!dirty) {
             editing = false
             refreshUi()
@@ -1167,30 +1479,6 @@ class MainActivity : Activity() {
         val interval = raw.coerceAtLeast(30)
         if (interval != raw) field.setText(interval.toString())
         return interval
-    }
-
-    private fun persistChannelSettings(
-        channel: String,
-        target: Int,
-        interval: Int,
-        sourceField: EditText
-    ) {
-        Prefs.saveSettings(
-            this,
-            Prefs.apiId(this),
-            Prefs.apiHash(this),
-            Prefs.phone(this),
-            channel,
-            target,
-            interval
-        )
-        // If the channel came from the picker, keep its human-readable title.
-        if (pickedChatId != 0L &&
-            sourceField.text.toString().trim() == pickedChatId.toString() &&
-            pickedChatTitle.isNotBlank()
-        ) {
-            Prefs.setChatTitle(this, pickedChatTitle)
-        }
     }
 
     // ------------------------------------------------------------------

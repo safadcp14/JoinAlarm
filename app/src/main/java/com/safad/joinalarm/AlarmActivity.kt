@@ -18,6 +18,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -28,7 +29,7 @@ object AlarmTrigger {
     private const val CHANNEL_ID = "alarm"
     private const val NOTIF_ID = 2001
 
-    fun fire(ctx: Context, count: Int) {
+    fun fire(ctx: Context, count: Int, target: Int, channelName: String = "") {
         val app = ctx.applicationContext
         createChannel(app)
         val intent = Intent(app, AlarmActivity::class.java).apply {
@@ -36,7 +37,8 @@ object AlarmTrigger {
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("count", count)
-            putExtra("target", Prefs.target(app))
+            putExtra("target", target)
+            putExtra("channel", channelName)
         }
         val pi = PendingIntent.getActivity(
             app,
@@ -47,7 +49,10 @@ object AlarmTrigger {
         val notif = NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("TARGET HIT")
-            .setContentText("Pending join requests: $count")
+            .setContentText(
+                if (channelName.isBlank()) "Pending join requests: $count"
+                else "$channelName: $count pending (target $target)"
+            )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -90,6 +95,7 @@ class AlarmActivity : Activity() {
     private var oldAlarmVolume: Int = -1
     private lateinit var countText: TextView
     private lateinit var targetText: TextView
+    private lateinit var channelText: TextView
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -148,6 +154,14 @@ class AlarmActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(10), 0, dp(36))
         }
+        channelText = TextView(this).apply {
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            paint.isFakeBoldText = true
+            visibility = View.GONE
+            setPadding(0, dp(4), 0, 0)
+        }
         val stop = Button(this).apply {
             text = "STOP ALARM"
             textSize = 20f
@@ -169,22 +183,30 @@ class AlarmActivity : Activity() {
         root.addView(countText)
         root.addView(subtitle)
         root.addView(targetText)
+        root.addView(channelText)
         root.addView(stop)
         setContentView(root)
 
-        startAlarm(intent.getIntExtra("count", Prefs.lastCount(this)))
+        startAlarm(intent.getIntExtra("count", 0))
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        countText.text = fmt(intent.getIntExtra("count", Prefs.lastCount(this)))
-        targetText.text = "Alarm target: ${fmt(intent.getIntExtra("target", Prefs.target(this)))}"
+        countText.text = fmt(intent.getIntExtra("count", 0))
+        targetText.text = "Alarm target: ${fmt(intent.getIntExtra("target", 0))}"
+        showChannel(intent.getStringExtra("channel") ?: "")
+    }
+
+    private fun showChannel(name: String) {
+        channelText.text = name
+        channelText.visibility = if (name.isBlank()) View.GONE else View.VISIBLE
     }
 
     private fun startAlarm(count: Int) {
         countText.text = fmt(count)
-        targetText.text = "Alarm target: ${fmt(intent.getIntExtra("target", Prefs.target(this)))}"
+        targetText.text = "Alarm target: ${fmt(intent.getIntExtra("target", 0))}"
+        showChannel(intent.getStringExtra("channel") ?: "")
 
         val pm = getSystemService(PowerManager::class.java)
         wakeLock = pm.newWakeLock(
